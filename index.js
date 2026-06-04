@@ -13,18 +13,13 @@ const SPEED_BONUS_SEC      = parseInt(process.env.SPEED_BONUS_SEC      || '15');
 // ── Questions ─────────────────────────────────────────────────────────────────
 const ALL_QUESTIONS = require('./questions.json');
 
-// ── Persistance JSON (remplace SQLite pour Railway) ───────────────────────────
+// ── Persistance JSON ──────────────────────────────────────────────────────────
 const DATA_FILE = path.join(__dirname, 'quiz_data.json');
 
 function loadData() {
-  if (!fs.existsSync(DATA_FILE)) {
-    return { scores: {}, usedQuestions: [] };
-  }
-  try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  } catch {
-    return { scores: {}, usedQuestions: [] };
-  }
+  if (!fs.existsSync(DATA_FILE)) return { scores: {}, usedQuestions: [] };
+  try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
+  catch { return { scores: {}, usedQuestions: [] }; }
 }
 
 function saveData(data) {
@@ -33,21 +28,11 @@ function saveData(data) {
 
 // ── State ─────────────────────────────────────────────────────────────────────
 let activeQuestion = null;
-/*
-activeQuestion = {
-  question:     { n, cat, diff, q, a },
-  startedAt:    timestamp (ms),
-  answered:     Set<userId>,
-  firstCorrect: userId | null,
-  timer:        setTimeout ref
-}
-*/
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function pickRandomQuestion() {
   const data = loadData();
   const available = ALL_QUESTIONS.filter(q => !data.usedQuestions.includes(q.n));
-
   let q;
   if (available.length === 0) {
     data.usedQuestions = [];
@@ -55,7 +40,6 @@ function pickRandomQuestion() {
   } else {
     q = available[Math.floor(Math.random() * available.length)];
   }
-
   data.usedQuestions.push(q.n);
   saveData(data);
   return q;
@@ -88,11 +72,11 @@ function buildQuestionEmbed(q, usedCount) {
     .setTitle(`❓ Question #${q.n}`)
     .setDescription(`**${q.q}**`)
     .addFields(
-      { name: 'Catégorie',   value: `${cat} ${q.cat.charAt(0).toUpperCase()+q.cat.slice(1)}`, inline: true },
-      { name: 'Difficulté',  value: `${diff} ${q.diff}`,                                       inline: true },
-      { name: '⏱️ Temps',   value: `${QUESTION_TIMEOUT_SEC}s`,                                 inline: true }
+      { name: 'Catégorie',  value: `${cat} ${q.cat.charAt(0).toUpperCase()+q.cat.slice(1)}`, inline: true },
+      { name: 'Difficulté', value: `${diff} ${q.diff}`,                                      inline: true },
+      { name: '⏱️ Temps',  value: `${QUESTION_TIMEOUT_SEC}s`,                                inline: true }
     )
-    .setFooter({ text: `${usedCount}/${total} questions posées · Réponds en DM ! ⚡ Bonus vitesse = 2 pts dans les ${SPEED_BONUS_SEC}s` });
+    .setFooter({ text: `${usedCount}/${total} questions posées · Réponds dans ce salon ! ⚡ Bonus vitesse = 2 pts dans les ${SPEED_BONUS_SEC}s` });
 }
 
 async function closeQuestion(reason = 'timeout') {
@@ -112,17 +96,24 @@ async function closeQuestion(reason = 'timeout') {
   }
 }
 
+// ── Envoi DM (avec fallback si DMs bloqués) ───────────────────────────────────
+async function sendDM(user, content) {
+  try {
+    await user.send(content);
+  } catch {
+    // DMs bloqués par l'utilisateur → on ignore silencieusement
+    console.log(`[DM] Impossible d'envoyer un DM à ${user.username} (DMs bloqués)`);
+  }
+}
+
 // ── Client ────────────────────────────────────────────────────────────────────
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.DirectMessages,
-    GatewayIntentBits.DirectMessageTyping,
-    GatewayIntentBits.DirectMessageReactions,
   ],
-  partials: ['CHANNEL', 'MESSAGE', 'USER'],
+  partials: ['MESSAGE', 'CHANNEL'],
 });
 
 client.on('ready', () => {
@@ -133,21 +124,24 @@ client.on('ready', () => {
 
 client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
-
-  // 🔍 Debug — visible dans les logs Railway
-  console.log(`[MSG] type=${message.channel.type} | user=${message.author.username} | contenu="${message.content}"`);
+  if (message.channel.id !== QUIZ_CHANNEL_ID) return;
 
   const cmd = message.content.trim().toLowerCase();
 
-  // ── !question ─────────────────────────────────────────────────────────────
+  // ── !question ───────────────────────────────────────────────────────────────
   if (cmd === '!question') {
-    if (message.channel.id !== QUIZ_CHANNEL_ID) return;
     if (message.author.id !== ADMIN_USER_ID) {
-      return message.reply('❌ Seul l\'hôte peut lancer une question !');
+      const m = await message.reply('❌ Seul l\'hôte peut lancer une question !');
+      setTimeout(() => m.delete().catch(() => {}), 5000);
+      return;
     }
     if (activeQuestion) {
-      return message.reply('⚠️ Une question est déjà en cours !');
+      const m = await message.reply('⚠️ Une question est déjà en cours !');
+      setTimeout(() => m.delete().catch(() => {}), 5000);
+      return;
     }
+
+    await message.delete().catch(() => {});
 
     const q    = pickRandomQuestion();
     const used = loadData().usedQuestions.length;
@@ -161,7 +155,7 @@ client.on('messageCreate', async (message) => {
     };
 
     await message.channel.send({
-      content: `📢 **Nouvelle question !** — Répondez en **DM avec le bot** dans les **${QUESTION_TIMEOUT_SEC}s** !`,
+      content: `📢 **Nouvelle question !** — Réponds directement dans ce salon ! Tes réponses seront supprimées pour éviter la copie. ⚡ Bonus vitesse dans les **${SPEED_BONUS_SEC}s** !`,
       embeds:  [buildQuestionEmbed(q, used)],
     });
 
@@ -169,8 +163,10 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  // ── !réponse / !reponse / !leaderboard ────────────────────────────────────
+  // ── !réponse / !reponse / !leaderboard ─────────────────────────────────────
   if (['!réponse', '!reponse', '!leaderboard'].includes(cmd)) {
+    await message.delete().catch(() => {});
+
     const data   = loadData();
     const sorted = Object.entries(data.scores)
       .map(([id, s]) => ({ id, ...s }))
@@ -178,7 +174,9 @@ client.on('messageCreate', async (message) => {
       .slice(0, 20);
 
     if (!sorted.length) {
-      return message.reply('Aucune réponse enregistrée pour l\'instant.');
+      const m = await message.channel.send('Aucune réponse enregistrée pour l\'instant.');
+      setTimeout(() => m.delete().catch(() => {}), 5000);
+      return;
     }
 
     const medals = ['🥇', '🥈', '🥉'];
@@ -193,47 +191,53 @@ client.on('messageCreate', async (message) => {
       .setDescription(lines.join('\n'))
       .setFooter({ text: '1 pt bonne réponse · 2 pts si le plus rapide (dans les ' + SPEED_BONUS_SEC + 's)' });
 
-    return message.reply({ embeds: [embed] });
+    await message.channel.send({ embeds: [embed] });
+    return;
   }
 
-  // ── !stop ─────────────────────────────────────────────────────────────────
+  // ── !stop ───────────────────────────────────────────────────────────────────
   if (cmd === '!stop') {
     if (message.author.id !== ADMIN_USER_ID) return;
-    if (!activeQuestion) return message.reply('Aucune question en cours.');
+    await message.delete().catch(() => {});
+    if (!activeQuestion) return;
     await closeQuestion('manual');
-    return message.reply('⏹️ Question annulée.');
+    return;
   }
 
-  // ── !reset ────────────────────────────────────────────────────────────────
+  // ── !reset ──────────────────────────────────────────────────────────────────
   if (cmd === '!reset') {
     if (message.author.id !== ADMIN_USER_ID) return;
+    await message.delete().catch(() => {});
     if (activeQuestion) { clearTimeout(activeQuestion.timer); activeQuestion = null; }
     saveData({ scores: {}, usedQuestions: [] });
-    return message.reply('✅ Scores et questions remis à zéro.');
+    const m = await message.channel.send('✅ Scores et questions remis à zéro.');
+    setTimeout(() => m.delete().catch(() => {}), 5000);
+    return;
   }
 
-  // ── !resetquestions ───────────────────────────────────────────────────────
+  // ── !resetquestions ─────────────────────────────────────────────────────────
   if (cmd === '!resetquestions') {
     if (message.author.id !== ADMIN_USER_ID) return;
+    await message.delete().catch(() => {});
     const data = loadData();
     data.usedQuestions = [];
     saveData(data);
-    return message.reply('✅ Pool de questions remis à zéro (scores conservés).');
+    const m = await message.channel.send('✅ Pool de questions remis à zéro (scores conservés).');
+    setTimeout(() => m.delete().catch(() => {}), 5000);
+    return;
   }
 
-  // ── DM → réponse ──────────────────────────────────────────────────────────
-  if (message.guild === null) { // 1 = DM_CHANNEL
-    console.log(`[DM] Reçu de ${message.author.username} : "${message.content}"`);
-
-    if (!activeQuestion) {
-      return message.reply('Aucune question en cours pour l\'instant ! Guette le salon quiz 👀');
-    }
+  // ── Réponse à une question en cours ────────────────────────────────────────
+  if (activeQuestion) {
+    // Supprimer immédiatement le message pour éviter la copie
+    await message.delete().catch(() => {});
 
     const userId   = message.author.id;
     const username = message.author.username;
 
     if (activeQuestion.answered.has(userId)) {
-      return message.reply('Tu as déjà répondu à cette question !');
+      await sendDM(message.author, '⚠️ Tu as déjà répondu à cette question !');
+      return;
     }
 
     activeQuestion.answered.add(userId);
@@ -242,28 +246,37 @@ client.on('messageCreate', async (message) => {
     const elapsed = (Date.now() - activeQuestion.startedAt) / 1000;
     const isFirst = correct && activeQuestion.firstCorrect === null && elapsed <= SPEED_BONUS_SEC;
 
+    const data   = loadData();
+    const before = data.scores[userId]?.points ?? 0;
+
     if (correct) {
       const pts = isFirst ? 2 : 1;
       if (activeQuestion.firstCorrect === null) activeQuestion.firstCorrect = userId;
       recordAnswer(userId, username, pts, true);
+      const after = (data.scores[userId]?.points ?? 0) + pts;
 
-      await message.reply(
+      // DM de confirmation
+      await sendDM(message.author,
         isFirst
-          ? `⚡ **Bonne réponse ET le plus rapide !** +2 pts 🎉\n*(en ${elapsed.toFixed(1)}s)*`
-          : `✅ **Bonne réponse !** +1 pt`
+          ? `⚡ **Bonne réponse ET le plus rapide !**\n+2 pts 🎉 *(en ${elapsed.toFixed(1)}s)*\n📊 Total : **${after} pts**`
+          : `✅ **Bonne réponse !**\n+1 pt\n📊 Total : **${before + 1} pts**`
       );
 
-      const channel = await client.channels.fetch(QUIZ_CHANNEL_ID).catch(() => null);
-      if (channel) {
-        channel.send(
-          isFirst
-            ? `⚡ **${username}** a été le plus rapide ! *(${elapsed.toFixed(1)}s)* — **+2 pts**`
-            : `✅ **${username}** a trouvé ! **+1 pt**`
-        ).catch(console.error);
-      }
+      // Annonce dans le salon
+      await message.channel.send(
+        isFirst
+          ? `⚡ **${username}** a été le plus rapide ! *(${elapsed.toFixed(1)}s)* — **+2 pts**`
+          : `✅ **${username}** a trouvé ! **+1 pt**`
+      );
+
     } else {
       recordAnswer(userId, username, 0, false);
-      await message.reply('❌ **Mauvaise réponse.** 0 pt');
+      const total = data.scores[userId]?.points ?? 0;
+
+      // DM de confirmation
+      await sendDM(message.author,
+        `❌ **Mauvaise réponse.**\n+0 pt\n📊 Total : **${total} pts**`
+      );
     }
   }
 });
