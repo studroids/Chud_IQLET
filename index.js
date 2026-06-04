@@ -50,7 +50,6 @@ function pickRandomQuestion() {
 
   let q;
   if (available.length === 0) {
-    // Toutes posées → reset
     data.usedQuestions = [];
     q = ALL_QUESTIONS[Math.floor(Math.random() * ALL_QUESTIONS.length)];
   } else {
@@ -120,6 +119,8 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.DirectMessageTyping,
+    GatewayIntentBits.DirectMessageReactions,
   ],
   partials: ['CHANNEL', 'MESSAGE', 'USER'],
 });
@@ -132,6 +133,10 @@ client.on('ready', () => {
 
 client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
+
+  // 🔍 Debug — visible dans les logs Railway
+  console.log(`[MSG] type=${message.channel.type} | user=${message.author.username} | contenu="${message.content}"`);
+
   const cmd = message.content.trim().toLowerCase();
 
   // ── !question ─────────────────────────────────────────────────────────────
@@ -207,7 +212,7 @@ client.on('messageCreate', async (message) => {
     return message.reply('✅ Scores et questions remis à zéro.');
   }
 
-  // ── !resetquestions (remet seulement le pool de questions, garde les scores) ─
+  // ── !resetquestions ───────────────────────────────────────────────────────
   if (cmd === '!resetquestions') {
     if (message.author.id !== ADMIN_USER_ID) return;
     const data = loadData();
@@ -218,6 +223,8 @@ client.on('messageCreate', async (message) => {
 
   // ── DM → réponse ──────────────────────────────────────────────────────────
   if (message.channel.type === 1) { // 1 = DM_CHANNEL
+    console.log(`[DM] Reçu de ${message.author.username} : "${message.content}"`);
+
     if (!activeQuestion) {
       return message.reply('Aucune question en cours pour l\'instant ! Guette le salon quiz 👀');
     }
