@@ -11,7 +11,7 @@ const QUESTION_TIMEOUT_SEC = parseInt(process.env.QUESTION_TIMEOUT_SEC || '60');
 const SPEED_BONUS_SEC      = parseInt(process.env.SPEED_BONUS_SEC      || '15');
 
 // ── Questions ─────────────────────────────────────────────────────────────────
-const ALL_QUESTIONS = require('./data/questions.json');
+const ALL_QUESTIONS = require('./questions.json');
 
 // ── Persistance JSON (remplace SQLite pour Railway) ───────────────────────────
 const DATA_FILE = path.join(__dirname, 'quiz_data.json');
