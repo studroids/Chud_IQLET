@@ -121,7 +121,7 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.DirectMessages,
   ],
-  partials: ['CHANNEL', 'MESSAGE'],
+  partials: ['CHANNEL', 'MESSAGE', 'USER'],
 });
 
 client.on('ready', () => {
