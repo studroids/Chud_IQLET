@@ -222,7 +222,7 @@ client.on('messageCreate', async (message) => {
   }
 
   // ── DM → réponse ──────────────────────────────────────────────────────────
-  if (message.channel.type === 1) { // 1 = DM_CHANNEL
+  if (message.guild === null) { // 1 = DM_CHANNEL
     console.log(`[DM] Reçu de ${message.author.username} : "${message.content}"`);
 
     if (!activeQuestion) {
